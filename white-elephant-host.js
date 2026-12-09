@@ -373,7 +373,30 @@
         for(const result of results){
           const row=document.createElement('p'),link=document.createElement('a');
           link.href='?game='+encodeURIComponent(result.id);link.textContent='View results and replay';
-          row.append(link,(result.completed_at?' · '+new Date(result.completed_at).toLocaleDateString():''),' · '+result.player_count+' contestants · '+result.id.slice(0,6));el('recent-list').append(row);
+          const description=[result.completed_at && new Date(result.completed_at).toLocaleDateString(),
+            result.player_count+' contestants',result.id.slice(0,6)].filter(Boolean).join(' · ');
+          const remove=document.createElement('button');
+          remove.type='button';
+          remove.className='remove-game';
+          remove.textContent='Delete game';
+          remove.setAttribute('aria-label','Delete completed game '+description);
+          remove.onclick=async()=>{
+            if(!window.confirm('Delete completed game '+description+'? All hosts will lose access to its results and replay.'))return;
+            remove.disabled=true;
+            try{
+              const auth=await getToken();
+              if(token!==auth)return;
+              await request('/rest/v1/rpc/we_delete_completed_game',auth,{game:result.id});
+              if(session()?.access_token!==auth)return;
+              row.remove();
+              el('recent').hidden=!el('recent-list').childElementCount;
+              el('status').textContent='Completed game deleted.';
+            }catch(e){
+              if(session()?.access_token===token)el('status').textContent=e.message;
+            }finally{remove.disabled=false;}
+          };
+          row.append(link,' · '+description,remove);
+          el('recent-list').append(row);
         }
         el('recent').hidden=!results.length;
         if(access.role==='viewer'){

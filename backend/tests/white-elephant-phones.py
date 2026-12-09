@@ -94,7 +94,7 @@ async def run():
                 objects[path]=raw
                 self.reply(200,b'{}')
                 return
-            if self.path not in ("/rest/v1/rpc/family_app_access","/rest/v1/rpc/we_recent_results","/rest/v1/rpc/we_active_host_games","/rest/v1/rpc/we_host_action","/rest/v1/rpc/we_pair_tv","/rest/v1/rpc/we_tv_board","/rest/v1/rpc/we_attach_photo","/rest/v1/rpc/we_start_game","/rest/v1/rpc/we_cohost_choices","/rest/v1/rpc/we_viewer_player_names","/rest/v1/rpc/we_viewer_choices","/rest/v1/rpc/we_account_portrait"):
+            if self.path not in ("/rest/v1/rpc/family_app_access","/rest/v1/rpc/we_recent_results","/rest/v1/rpc/we_delete_completed_game","/rest/v1/rpc/we_active_host_games","/rest/v1/rpc/we_host_action","/rest/v1/rpc/we_pair_tv","/rest/v1/rpc/we_tv_board","/rest/v1/rpc/we_attach_photo","/rest/v1/rpc/we_start_game","/rest/v1/rpc/we_cohost_choices","/rest/v1/rpc/we_viewer_player_names","/rest/v1/rpc/we_viewer_choices","/rest/v1/rpc/we_account_portrait"):
                 self.send_error(404)
                 return
             body = self.rfile.read(int(self.headers["Content-Length"]))
@@ -429,6 +429,17 @@ async def run():
             assert admin.execute("SELECT count(*) FROM white_elephant.history WHERE game_id=%s and undone_at is null",(game,)).fetchone()[0]==7
         print("Two mobile hosts synced; stale confirm recovered; displaced player acted; reload restored turn; seven moves recorded; both hosts and TV showed completion; revoked TV cleared.")
         await a.locator("#return-setup").click()
+        result = a.locator("#recent-list p").filter(has=a.locator(f'a[href="?game={game}"]'))
+        delete_result = result.get_by_role("button", name="Delete completed game", exact=False)
+        a.once("dialog", lambda dialog: dialog.dismiss())
+        await delete_result.click()
+        await expect(result).to_be_visible()
+        a.once("dialog", lambda dialog: dialog.accept())
+        await delete_result.click()
+        await expect(a.locator("#status")).to_have_text("Completed game deleted.")
+        await a.reload()
+        await expect(a.locator("#setup")).to_be_visible()
+        await expect(result).to_have_count(0)
         await a.locator("#guests").fill("Amber\nSilver\nGold")
         await a.get_by_text("Co-host access").click()
         await a.get_by_label(str(host_b)+"@example.invalid").check()
