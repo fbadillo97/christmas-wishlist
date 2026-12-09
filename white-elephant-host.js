@@ -166,6 +166,11 @@
     setupPhotos.clear();
     el('guests').value='';el('draft-status').textContent='';
     draftRevision=null;
+    el('setup-list').replaceChildren();
+    el('setup-name').value='';
+    el('saved-setups').open=false;
+    el('template-status').textContent='';
+    el('load-template').disabled=true;
     el('setup-photos').replaceChildren();
     snapshot = null;
     el('recent').hidden=true;el('recent-list').replaceChildren();el('retry-photos').replaceChildren();el('copy-tv').hidden=true;
@@ -657,6 +662,7 @@
   function restoreSetup(saved){
     const {draft,revision}=saved;
     draftRevision=revision;
+    setupPhotos.clear();
     for(const box of el('recipients').querySelectorAll('[data-account]')){
       box.checked=draft.members.includes(box.dataset.account);
     }
@@ -674,6 +680,60 @@
     el('draft-status').textContent='Saved setup restored.';
   }
 
+  async function captureSetup(){
+    const selected=[...el('recipients').querySelectorAll(':checked')];
+    const draft={guests:el('guests').value,members:selected.map(box=>box.dataset.account),
+      cohosts:[...el('choices').querySelectorAll(':checked')].map(box=>box.value),photos:[]};
+    for(const [name,blob] of setupPhotos){
+      const bytes=new Uint8Array(await blob.arrayBuffer());
+      let binary='';for(const byte of bytes)binary+=String.fromCharCode(byte);
+      draft.photos.push({name,member:selected.find(box=>box.value===name)?.dataset.account,image:btoa(binary)});
+    }
+    return draft;
+  }
+
+  async function templateAction(action){
+    const form=el('setup'),status=el('template-status');
+    if(form.inert || form.hidden)return;
+    const label=action==='save'?el('setup-name').value.trim():el('setup-list').value;
+    if(action==='save' && (!label || !el('names').value.trim() || el('roster-error').textContent)){
+      status.textContent='Enter a setup name and select contestants with distinct names.';return;
+    }
+    if(action==='load' && el('names').value.trim() &&
+      !window.confirm('Replace the current contestants and portraits with this saved setup?'))return;
+    const version=generation;
+    form.inert=true;
+    try{
+      const token=await getToken();
+      const current=()=>version===generation && session()?.access_token===token;
+      let body={};
+      if(action==='save')body={label,setup:await captureSetup()};
+      if(action==='load')body={label};
+      if(!current())return;
+      const result=await request('/rest/v1/rpc/we_saved_setups',token,body);
+      if(!current())return;
+      const list=el('setup-list');
+      if(action==='list'){
+        list.replaceChildren(...result.map(name=>new Option(name,name)));
+        status.textContent=result.length?'':'No saved setups yet.';
+      }else if(action==='save'){
+        list.add(new Option(result,result,true,true));
+        el('setup-name').value='';
+        status.textContent='Setup saved for future games.';
+      }else{
+        const cohosts=[...el('choices').querySelectorAll(':checked')].map(box=>box.value);
+        restoreSetup({draft:{...result,cohosts},revision:draftRevision});
+        el('draft-status').textContent='Loaded for this game. You can edit contestants before starting.';
+        status.textContent='Loaded '+label+'.';
+      }
+      el('load-template').disabled=!list.options.length;
+    }catch(e){if(version===generation)status.textContent=e.message;}
+    finally{form.inert=false;}
+  }
+  el('saved-setups').ontoggle=()=>{if(el('saved-setups').open)void templateAction('list');};
+  el('save-template').onclick=()=>templateAction('save');
+  el('load-template').onclick=()=>templateAction('load');
+
   el('save-setup').onclick=async()=>{
     const form=el('setup');
     if(form.inert)return;
@@ -682,14 +742,7 @@
     const version=generation;
     try{
       const token=await getToken();
-      const selected=[...el('recipients').querySelectorAll(':checked')];
-      const draft={guests:el('guests').value,members:selected.map(box=>box.dataset.account),
-        cohosts:[...el('choices').querySelectorAll(':checked')].map(box=>box.value),photos:[]};
-      for(const [name,blob] of setupPhotos){
-        const bytes=new Uint8Array(await blob.arrayBuffer());
-        let binary='';for(const byte of bytes)binary+=String.fromCharCode(byte);
-        draft.photos.push({name,member:selected.find(box=>box.value===name)?.dataset.account,image:btoa(binary)});
-      }
+      const draft=await captureSetup();
       if(version!==generation || token!==session()?.access_token)return;
       const result=await request('/rest/v1/rpc/we_setup_draft',token,{expected:draftRevision,draft});
       if(version!==generation || token!==session()?.access_token)return;

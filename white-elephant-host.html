@@ -10,7 +10,7 @@
   <link rel="stylesheet" href="white-elephant.css">
   <link rel="stylesheet" href="white-elephant-host.css?v=photo-crop-1">
   <script src="white-elephant-photos.js" defer></script>
-  <script src="white-elephant-host.js?v=photo-crop-1" defer></script>
+  <script src="white-elephant-host.js?v=saved-setups-1" defer></script>
 <link rel="stylesheet" href="./mascot.css"></head>
 <body>
   <header class="site-header"><a class="brand" href="./"><img class="host-emblem" src="./assets/mascot/emblem.png" alt="" width="36" height="32"> BADILLO FAMILY</a><a class="back-link" id="wishlist-link" href="./">Christmas Wishlist</a></header>
@@ -23,6 +23,15 @@
     </section>
     <section id="recent" class="host-panel" hidden><h2>Completed games</h2><div id="recent-list"></div></section>
     <form id="setup" class="host-panel" hidden>
+      <details id="saved-setups"><summary>Saved setups</summary>
+        <label for="setup-list">Your saved setups</label>
+        <select id="setup-list"></select>
+        <button type="button" id="load-template" disabled>Load setup</button>
+        <label for="setup-name">New setup name</label>
+        <input id="setup-name" maxlength="80" placeholder="Christmas cousins">
+        <button type="button" id="save-template">Save as new setup</button>
+        <p id="template-status" role="status"></p>
+      </details>
       <h2>Game contestants</h2>
       <p>Select the family members playing in this exchange.</p>
       <div id="recipients"></div>
