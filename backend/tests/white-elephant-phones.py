@@ -94,7 +94,7 @@ async def run():
                 objects[path]=raw
                 self.reply(200,b'{}')
                 return
-            if self.path not in ("/rest/v1/rpc/family_app_access","/rest/v1/rpc/we_recent_results","/rest/v1/rpc/we_delete_completed_game","/rest/v1/rpc/we_active_host_games","/rest/v1/rpc/we_host_action","/rest/v1/rpc/we_pair_tv","/rest/v1/rpc/we_tv_board","/rest/v1/rpc/we_attach_photo","/rest/v1/rpc/we_start_game","/rest/v1/rpc/we_cohost_choices","/rest/v1/rpc/we_viewer_player_names","/rest/v1/rpc/we_viewer_choices","/rest/v1/rpc/we_account_portrait"):
+            if self.path not in ("/rest/v1/rpc/family_app_access","/rest/v1/rpc/we_recent_results","/rest/v1/rpc/we_delete_completed_game","/rest/v1/rpc/we_active_host_games","/rest/v1/rpc/we_host_action","/rest/v1/rpc/we_pair_tv","/rest/v1/rpc/we_tv_board","/rest/v1/rpc/we_attach_photo","/rest/v1/rpc/we_setup_draft","/rest/v1/rpc/we_start_drafted_game","/rest/v1/rpc/we_start_game","/rest/v1/rpc/we_cohost_choices","/rest/v1/rpc/we_viewer_player_names","/rest/v1/rpc/we_viewer_choices","/rest/v1/rpc/we_account_portrait"):
                 self.send_error(404)
                 return
             body = self.rfile.read(int(self.headers["Content-Length"]))
@@ -170,6 +170,9 @@ async def run():
             encoded=await page.evaluate("""color=>{const c=document.createElement('canvas'); c.width=c.height=10;
               const ctx=c.getContext('2d');ctx.fillStyle=color;ctx.fillRect(0,0,10,10);return c.toDataURL().split(',')[1]}""",color)
             await page.get_by_label(label).set_input_files({'name':'gift.png','mimeType':'image/png','buffer':base64.b64decode(encoded)})
+            await expect(page.locator('#preview-image')).to_be_visible()
+            await expect(page.locator('#preview-image')).to_have_js_property('naturalWidth',10)
+            await page.locator('#accept-photo').click()
         editor = a.get_by_role("checkbox",name="Casey Host",exact=True)
         setup_reads = []
         a.on("request", lambda req: setup_reads.append(req.url) if req.url.endswith("/we_host_action") else None)
@@ -197,6 +200,12 @@ async def run():
         await expect(a.locator("#roster-count")).to_have_text("3 contestants selected")
         await a.get_by_text("Co-host access").click()
         await a.locator("#choices").get_by_label(str(host_b)+"@example.invalid").check()
+        await a.get_by_role("button",name="Save progress").click()
+        await expect(a.locator("#draft-status")).to_contain_text("Progress saved")
+        await a.reload()
+        await expect(a.locator("#draft-status")).to_have_text("Saved setup restored.")
+        await expect(a.locator("#guests")).to_have_value("Blue\nGreen")
+        await expect(a.locator("#roster-count")).to_have_text("3 contestants selected")
         await a.get_by_role("button",name="Start game").click()
         await expect(a.locator("#console")).to_be_visible()
         from urllib.parse import urlsplit, parse_qs

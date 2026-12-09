@@ -8,9 +8,9 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob:; connect-src 'self' https://*.supabase.co; base-uri 'none'; object-src 'none'; form-action 'none'">
   <title>White Elephant · Host console</title>
   <link rel="stylesheet" href="white-elephant.css">
-  <link rel="stylesheet" href="white-elephant-host.css?v=completed-games-1">
+  <link rel="stylesheet" href="white-elephant-host.css?v=photo-preview-1">
   <script src="white-elephant-photos.js" defer></script>
-  <script src="white-elephant-host.js?v=completed-games-1" defer></script>
+  <script src="white-elephant-host.js?v=photo-preview-1" defer></script>
 <link rel="stylesheet" href="./mascot.css"></head>
 <body>
   <header class="site-header"><a class="brand" href="./"><img class="host-emblem" src="./assets/mascot/emblem.png" alt="" width="36" height="32"> BADILLO FAMILY</a><a class="back-link" id="wishlist-link" href="./">Christmas Wishlist</a></header>
@@ -33,6 +33,8 @@
       <details id="setup-portraits"><summary>Photos for this game</summary><div id="setup-photos"></div></details>
       <details><summary>Co-host access</summary><div id="choices"></div></details>
       <p>Players draw a random order. A gift locks on its third steal. No immediate steal-back. After the last opening, the first player gets a final opportunity.</p>
+      <button id="save-setup" type="button" class="control-button">Save progress</button>
+      <p id="draft-status" role="status"></p>
       <button class="control-button primary-control" type="submit">Start game</button>
     </form>
     <a id="return-setup" href="./white-elephant-host.html" hidden>Return to game setup</a>
@@ -77,5 +79,14 @@
       </div>
     </section>
   </main>
+  <dialog id="photo-preview" aria-labelledby="photo-heading">
+    <h2 id="photo-heading"></h2>
+    <p id="preview-status" role="status"></p>
+    <img id="preview-image" alt="" hidden>
+    <form method="dialog">
+      <button value="cancel" autofocus>Cancel</button>
+      <button id="accept-photo" value="accept" disabled>Use photo</button>
+    </form>
+  </dialog>
 </body>
 </html>

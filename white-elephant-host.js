@@ -8,7 +8,72 @@
   const session = () => JSON.parse(localStorage.getItem(sessionKey) || 'null');
   const stale = () => new Error('Session changed. Reconnecting…');
 
+  const preview=el('photo-preview');
+  let pendingPhoto;
+
+  function showThumbnail(parent,blob,title){
+    const image=new Image();
+    image.className='host-photo-thumb';
+    image.alt=title;
+    const url=URL.createObjectURL(blob);
+    image.onload=image.onerror=()=>URL.revokeObjectURL(url);
+    image.src=url;
+    parent.append(image);
+  }
+
+  function previewPhoto(input,title,accept,save){
+    const file=input.files[0];
+    input.value='';
+    if(!file)return;
+    const selection={save};
+    pendingPhoto=selection;
+    preview.returnValue='';
+    el('photo-heading').textContent='Photo for '+title;
+    el('preview-status').textContent='Preparing preview…';
+    el('accept-photo').textContent=accept;
+    el('accept-photo').disabled=true;
+    preview.showModal();
+    giftPhotos.compress(file).then(blob=>{
+      if(selection!==pendingPhoto || !preview.open)return;
+      selection.blob=blob;
+      selection.url=URL.createObjectURL(blob);
+      const image=el('preview-image');
+      image.onload=()=>{
+        if(selection!==pendingPhoto || !preview.open)return;
+        image.hidden=false;
+        el('preview-status').textContent='';
+        el('accept-photo').disabled=false;
+      };
+      image.src=selection.url;
+    }).catch(()=>{
+      if(selection===pendingPhoto)el('preview-status').textContent='Could not preview this image. Choose a different photo.';
+    });
+  }
+
+  function finishPreview(accepted){
+    if(!preview.open)return;
+    preview.close();
+    const selection=pendingPhoto;
+    pendingPhoto=null;
+    const image=el('preview-image');
+    image.onload=null;
+    image.hidden=true;
+    image.removeAttribute('src');
+    if(selection?.url)URL.revokeObjectURL(selection.url);
+    if(accepted && selection?.blob)selection.save(selection.blob);
+  }
+  preview.querySelector('form').onsubmit=event=>{
+    event.preventDefault();
+    finishPreview(event.submitter?.value==='accept');
+  };
+  preview.oncancel=event=>{event.preventDefault();finishPreview(false);};
+
   function clear(message) {
+    finishPreview(false);
+    setupPhotos.clear();
+    el('guests').value='';el('draft-status').textContent='';
+    draftRevision=null;
+    el('setup-photos').replaceChildren();
     snapshot = null;
     el('recent').hidden=true;el('recent-list').replaceChildren();el('retry-photos').replaceChildren();el('copy-tv').hidden=true;
     el('resume').hidden=true;
@@ -91,7 +156,7 @@
       const row=document.createElement('div'),label=document.createElement('label'),input=document.createElement('input');
       label.textContent=person.title;input.type='file';input.accept='image/*';
       input.setAttribute('aria-label','Portrait for '+person.title);
-      input.onchange=()=>{if(input.files[0])upload(person,input.files[0]);};
+      input.onchange=()=>{previewPhoto(input,person.title,'Save photo',blob=>upload(person,blob));};
       label.append(input);row.append(label);giftPhotos.show(row,person,config,game,verifiedToken);
       el('portraits').append(row);
     }
@@ -146,7 +211,7 @@
         }
         label.textContent=camera?(g.photo?'Retake photo':'Take photo'):(g.photo?'Replace photo':'Choose photo');
         input.setAttribute('aria-label',label.textContent+' for '+g.title);
-        input.onchange=()=>{if(input.files[0]) upload(g,input.files[0]);input.value='';};
+        input.onchange=()=>{previewPhoto(input,g.title,'Save photo',blob=>upload(g,blob));};
         label.append(input);card.append(label);
       }
       el('gifts').prepend(card);
@@ -182,8 +247,8 @@
     el('controls').disabled = writing;
   }
 
-  async function sendPhoto(game,g,file,auth){
-      const blob=await giftPhotos.compress(file), photo=crypto.randomUUID();
+  async function sendPhoto(game,g,blob,auth){
+      const photo=crypto.randomUUID();
       if(session()?.access_token!==auth)throw stale();
       const result=await fetch(config.supabaseUrl+'/storage/v1/object/we-gift-photos/'+game+'/'+g.id+'/'+photo+'.jpg',{
         method:'POST',headers:{apikey:config.publishableKey,Authorization:'Bearer '+auth,'Content-Type':'image/jpeg'},body:blob,signal:AbortSignal.timeout(30000)});
@@ -410,26 +475,25 @@
         for(const viewer of recipients){
           let name=viewer.name;
           const add=document.createElement('input');
-          add.type='checkbox';add.value=name;add.onchange=syncRoster;
+          add.type='checkbox';add.value=name;add.dataset.account=viewer.id;add.onchange=syncRoster;
           const select=document.createElement('label');select.append(add,document.createTextNode(name));
           const row=document.createElement('div'),label=document.createElement('label'),file=document.createElement('input');
           const use=document.createElement('button');use.type='button';use.textContent='Use saved photo for this game';use.hidden=!viewer.has_photo;
           file.type='file';file.accept='image/*';label.textContent='Account photo';file.setAttribute('aria-label','Save account photo for '+name);
-          file.onchange=async()=>{
+          file.onchange=()=>previewPhoto(file,name,'Save account photo',async jpeg=>{
             try{
-              const jpeg=await giftPhotos.compress(file.files[0]),bytes=new Uint8Array(await jpeg.arrayBuffer());
+              const bytes=new Uint8Array(await jpeg.arrayBuffer());
               let binary='';for(const byte of bytes)binary+=String.fromCharCode(byte);
               await request('/rest/v1/rpc/we_account_portrait',await getToken(),{id:viewer.id,image:btoa(binary),write_photo:true});
               use.hidden=false;el('status').textContent='Account photo saved.';
             }catch(e){el('status').textContent=e.message;}
-            file.value='';
-          };
+          });
           use.onclick=async()=>{
             try{
               const auth=await getToken(),encoded=await request('/rest/v1/rpc/we_account_portrait',auth,{id:viewer.id});
               if(!encoded || session()?.access_token!==auth)return;
               add.checked=true;syncRoster();setupPhotos.set(name,new Blob([Uint8Array.from(atob(encoded),c=>c.charCodeAt(0))],{type:'image/jpeg'}));
-              editPortraits();el('status').textContent='Portrait selected for '+name+'.';
+              el('setup-portraits').open=true;editPortraits();el('status').textContent='Portrait selected for '+name+'.';
             }catch(e){el('status').textContent=e.message;}
           };
           const photos=document.createElement('details'),summary=document.createElement('summary');
@@ -474,6 +538,9 @@
           box.type='checkbox'; box.value=person.account;
           label.append(box,document.createTextNode(person.email));el('choices').append(label);
         }
+        const saved=await request('/rest/v1/rpc/we_setup_draft',token,{});
+        if(token!==session()?.access_token)return;
+        if(saved?.draft)restoreSetup(saved);
         el('setup').hidden=false;el('status').textContent='';
       } catch(e){
         if(el('resume').hidden)clear(e.message);
@@ -492,6 +559,56 @@
     } catch { clear('Could not load game settings. Refresh to reconnect.'); }
   }
   const setupPhotos=new Map();
+  let draftRevision=null;
+
+  function restoreSetup(saved){
+    const {draft,revision}=saved;
+    draftRevision=revision;
+    for(const box of el('recipients').querySelectorAll('[data-account]')){
+      box.checked=draft.members.includes(box.dataset.account);
+    }
+    for(const box of el('choices').querySelectorAll('input')){
+      box.checked=draft.cohosts.includes(box.value);
+    }
+    el('guests').value=draft.guests;
+    for(const photo of draft.photos){
+      const bytes=Uint8Array.from(atob(photo.image),c=>c.charCodeAt(0));
+      const member=photo.member && [...el('recipients').querySelectorAll('[data-account]')]
+        .find(box=>box.dataset.account===photo.member && box.checked);
+      if(!photo.member || member)setupPhotos.set(member?.value || photo.name,new Blob([bytes],{type:'image/jpeg'}));
+    }
+    syncRoster();
+    el('draft-status').textContent='Saved setup restored.';
+  }
+
+  el('save-setup').onclick=async()=>{
+    const form=el('setup');
+    if(form.inert)return;
+    form.inert=true;
+    el('draft-status').textContent='Saving setup…';
+    const version=generation;
+    try{
+      const token=await getToken();
+      const selected=[...el('recipients').querySelectorAll(':checked')];
+      const draft={guests:el('guests').value,members:selected.map(box=>box.dataset.account),
+        cohosts:[...el('choices').querySelectorAll(':checked')].map(box=>box.value),photos:[]};
+      for(const [name,blob] of setupPhotos){
+        const bytes=new Uint8Array(await blob.arrayBuffer());
+        let binary='';for(const byte of bytes)binary+=String.fromCharCode(byte);
+        draft.photos.push({name,member:selected.find(box=>box.value===name)?.dataset.account,image:btoa(binary)});
+      }
+      if(version!==generation || token!==session()?.access_token)return;
+      const result=await request('/rest/v1/rpc/we_setup_draft',token,{expected:draftRevision,draft});
+      if(version!==generation || token!==session()?.access_token)return;
+      draftRevision=result.revision;
+      el('draft-status').textContent='Progress saved. You can close this page.';
+    }catch(e){if(version===generation)el('draft-status').textContent=e.message;}
+    finally{form.inert=false;}
+  };
+  function markSetupEdited(){
+    if(draftRevision)el('draft-status').textContent='Unsaved setup changes.';
+  }
+  el('setup').addEventListener('change',markSetupEdited);
   function editPortraits(){
     const names=new Set(el('names').value.split('\n').map(n=>n.trim().replace(/\s+/g,' ')).filter(Boolean));
     for(const name of setupPhotos.keys())if(!names.has(name))setupPhotos.delete(name);
@@ -500,12 +617,15 @@
       const label=document.createElement('label'),input=document.createElement('input');
       label.textContent=name+(setupPhotos.has(name)?' (selected)':'');
       input.type='file'; input.accept='image/*'; input.setAttribute('aria-label','Setup portrait for '+name);
-      input.onchange=()=>{if(input.files[0])setupPhotos.set(name,input.files[0]);};
-      label.append(input);el('setup-photos').append(label);
+      input.onchange=()=>{previewPhoto(input,name,'Use photo',blob=>{setupPhotos.set(name,blob);editPortraits();markSetupEdited();});};
+      label.append(input);
+      if(setupPhotos.has(name))showThumbnail(label,setupPhotos.get(name),'Selected portrait for '+name);
+      el('setup-photos').append(label);
     }
   }
   el('setup-portraits').ontoggle=()=>{if(el('setup-portraits').open)editPortraits();};
   function syncRoster(){
+    markSetupEdited();
     const selected=[...el('recipients').querySelectorAll(':checked')].map(box=>box.value);
     const guests=el('guests').value.split('\n').map(name=>name.trim().replace(/\s+/g,' ')).filter(Boolean);
     const roster=[...selected,...guests];
@@ -523,14 +643,16 @@
     event.preventDefault();
     const button=el('setup').querySelector('[type=submit]');
     if(button.disabled)return;
-    button.disabled=true;
+    button.disabled=true;el('setup').inert=true;
     try {
       const names=el('names').value.split(/\r?\n/).map(n=>n.trim()).filter(Boolean);
       const cohosts=[...el('choices').querySelectorAll(':checked')].map(n=>n.value);
       const payload=JSON.stringify({names,cohosts});
       if(attempt?.payload!==payload)attempt={payload,id:crypto.randomUUID()};
       const token=await getToken();
-      const result=await request('/rest/v1/rpc/we_start_game',token,{names,cohosts,request_id:attempt.id});
+      const body={names,cohosts,request_id:attempt.id};
+      if(draftRevision)body.expected=draftRevision;
+      const result=await request('/rest/v1/rpc/'+(draftRevision?'we_start_drafted_game':'we_start_game'),token,body);
       const failed=[];
       for(const person of result.portraits || []){
         const file=setupPhotos.get(person.title);
@@ -543,7 +665,7 @@
         location.replace('?game='+encodeURIComponent(result.id));
       }
     } catch(e){el('status').textContent=e.message;}
-    finally{button.disabled=false;}
+    finally{button.disabled=false;el('setup').inert=false;}
   };
   el('share-host').onclick=async()=>{
     try{await navigator.clipboard.writeText(location.href);el('status').textContent='Host link copied.';}
