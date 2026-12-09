@@ -10,6 +10,16 @@
 
   const preview=el('photo-preview');
   let pendingPhoto;
+  let previewWork=Promise.resolve();
+
+  function jpegBase64(blob){
+    return new Promise((resolve,reject)=>{
+      const reader=new FileReader();
+      reader.onload=()=>resolve(reader.result.slice(reader.result.indexOf(',')+1));
+      reader.onerror=()=>reject(reader.error);
+      reader.readAsDataURL(blob);
+    });
+  }
 
   function showThumbnail(parent,blob,title){
     const image=new Image();
@@ -25,7 +35,7 @@
     const file=input.files[0];
     input.value='';
     if(!file)return;
-    const selection={save,file,centerX:.5,centerY:.5};
+    const selection={save,centerX:.5,centerY:.5};
     el('crop-editor').inert=false;el('crop-shape').disabled=false;
     el('crop-shape').value='0';
     el('crop-zoom').value='1';
@@ -36,7 +46,9 @@
     el('accept-photo').textContent=accept;
     el('accept-photo').disabled=true;
     preview.showModal();
-    giftPhotos.compress(file).then(blob=>{
+    previewWork=previewWork.then(()=>{
+      if(selection===pendingPhoto)return giftPhotos.compress(file);
+    }).then(blob=>{
       if(selection!==pendingPhoto || !preview.open)return;
       selection.blob=blob;
       selection.url=URL.createObjectURL(blob);
@@ -45,7 +57,7 @@
         if(selection!==pendingPhoto || !preview.open)return;
         image.hidden=false;
         el('crop-choice').hidden=false;
-        el('preview-status').textContent='';
+        el('preview-status').textContent='Full preview · '+image.naturalWidth+' × '+image.naturalHeight+' · '+Math.ceil(blob.size/1024)+' KiB';
         el('accept-photo').disabled=false;
       };
       image.src=selection.url;
@@ -133,17 +145,15 @@
     if(!selection || el('accept-photo').disabled)return;
     el('accept-photo').disabled=true;
     el('crop-editor').inert=true;el('crop-shape').disabled=true;
-    let source;
+    const canvas=document.createElement('canvas');
     try{
-      source=await createImageBitmap(selection.file);
-      if(selection!==pendingPhoto)return;
-      const {x,y,w,h}=cropBounds(source.width,source.height);
-      const canvas=document.createElement('canvas');
+      const source=el('preview-image');
+      const {x,y,w,h}=cropBounds(source.naturalWidth,source.naturalHeight);
       const scale=Math.min(1,1024/Math.max(w,h));
       canvas.width=Math.max(1,Math.round(w*scale));
       canvas.height=Math.max(1,Math.round(h*scale));
       canvas.getContext('2d').drawImage(source,x,y,w,h,0,0,canvas.width,canvas.height);
-      const cropped=await giftPhotos.compress(canvas);
+      const cropped=await giftPhotos.encode(canvas);
       if(selection!==pendingPhoto)return;
       selection.blob=cropped;
       finishPreview(true);
@@ -153,7 +163,7 @@
         el('accept-photo').disabled=false;
       }
     }finally{
-      source?.close();
+      canvas.width=canvas.height=1;
       if(!pendingPhoto || selection===pendingPhoto){
         el('crop-editor').inert=false;el('crop-shape').disabled=false;
       }
@@ -249,13 +259,21 @@
       'Take the available gift or steal an eligible gift.' : phase === 'final' ?
       'Keep your gift or start the final exchange.' : phase === 'done' ?
       'Everyone has a gift.' : 'Open a wrapped gift or steal an eligible gift.';
+    const previousImages=new Map([...el('console').querySelectorAll('img[data-photo]')]
+      .map(image=>[image.dataset.photo,image]));
+    function showGamePhoto(parent,item){
+      const image=previousImages.get(item.photo);
+      if(image && !image.dataset.failed){
+        image.alt=item.title;parent.append(image);
+      }else giftPhotos.show(parent,item,config,game,verifiedToken);
+    }
     el('portraits').replaceChildren();
-    for(const person of s.portraits || []){
+    for(const person of (el('game-portraits').open ? s.portraits : []) || []){
       const row=document.createElement('div'),label=document.createElement('label'),input=document.createElement('input');
       label.textContent=person.title;input.type='file';input.accept='image/*';
       input.setAttribute('aria-label','Portrait for '+person.title);
       input.onchange=()=>{previewPhoto(input,person.title,'Save photo',blob=>upload(person,blob));};
-      label.append(input);row.append(label);giftPhotos.show(row,person,config,game,verifiedToken);
+      label.append(input);row.append(label);showGamePhoto(row,person);
       el('portraits').append(row);
     }
     el('gifts').replaceChildren();
@@ -296,7 +314,7 @@
         el('latest-title').textContent='Latest gift · '+g.title;
         el('latest-rename').onclick=()=>rename.click();
       }
-      giftPhotos.show(card,g,config,game,verifiedToken);
+      showGamePhoto(card,g);
       for(const camera of [true,false]){
         const label=document.createElement('label'), input=document.createElement('input');
         input.type='file'; input.accept='image/*';
@@ -344,6 +362,10 @@
     el('undo').disabled = !!s.pending || !Object.keys(gifts).length;
     el('controls').disabled = writing;
   }
+
+  el('game-portraits').ontoggle=()=>{
+    if(snapshot)render(snapshot);
+  };
 
   async function sendPhoto(game,g,blob,auth){
       const photo=crypto.randomUUID();
@@ -580,9 +602,8 @@
           file.type='file';file.accept='image/*';label.textContent='Account photo';file.setAttribute('aria-label','Save account photo for '+name);
           file.onchange=()=>previewPhoto(file,name,'Save account photo',async jpeg=>{
             try{
-              const bytes=new Uint8Array(await jpeg.arrayBuffer());
-              let binary='';for(const byte of bytes)binary+=String.fromCharCode(byte);
-              await request('/rest/v1/rpc/we_account_portrait',await getToken(),{id:viewer.id,image:btoa(binary),write_photo:true});
+              const image=await jpegBase64(jpeg);
+              await request('/rest/v1/rpc/we_account_portrait',await getToken(),{id:viewer.id,image,write_photo:true});
               use.hidden=false;el('status').textContent='Account photo saved.';
             }catch(e){el('status').textContent=e.message;}
           });
@@ -685,9 +706,8 @@
     const draft={guests:el('guests').value,members:selected.map(box=>box.dataset.account),
       cohosts:[...el('choices').querySelectorAll(':checked')].map(box=>box.value),photos:[]};
     for(const [name,blob] of setupPhotos){
-      const bytes=new Uint8Array(await blob.arrayBuffer());
-      let binary='';for(const byte of bytes)binary+=String.fromCharCode(byte);
-      draft.photos.push({name,member:selected.find(box=>box.value===name)?.dataset.account,image:btoa(binary)});
+      const image=await jpegBase64(blob);
+      draft.photos.push({name,member:selected.find(box=>box.value===name)?.dataset.account,image});
     }
     return draft;
   }
@@ -758,18 +778,25 @@
   function editPortraits(){
     const names=new Set(el('names').value.split('\n').map(n=>n.trim().replace(/\s+/g,' ')).filter(Boolean));
     for(const name of setupPhotos.keys())if(!names.has(name))setupPhotos.delete(name);
-    el('setup-photos').replaceChildren();
+    const rows=new Map([...el('setup-photos').children].map(row=>[row.dataset.person,row]));
+    if(!el('setup-portraits').open){el('setup-photos').replaceChildren();return;}
+    const ordered=[];
     for(const name of names){
+      const previous=rows.get(name);
+      if(previous && previous.portrait===setupPhotos.get(name)){ordered.push(previous);continue;}
       const label=document.createElement('label'),input=document.createElement('input');
       label.textContent=name+(setupPhotos.has(name)?' (selected)':'');
       input.type='file'; input.accept='image/*'; input.setAttribute('aria-label','Setup portrait for '+name);
       input.onchange=()=>{previewPhoto(input,name,'Use photo',blob=>{setupPhotos.set(name,blob);editPortraits();markSetupEdited();});};
       label.append(input);
       if(setupPhotos.has(name))showThumbnail(label,setupPhotos.get(name),'Selected portrait for '+name);
-      el('setup-photos').append(label);
+      label.dataset.person=name;
+      label.portrait=setupPhotos.get(name);
+      ordered.push(label);
     }
+    el('setup-photos').replaceChildren(...ordered);
   }
-  el('setup-portraits').ontoggle=()=>{if(el('setup-portraits').open)editPortraits();};
+  el('setup-portraits').ontoggle=editPortraits;
   function syncRoster(){
     markSetupEdited();
     const selected=[...el('recipients').querySelectorAll(':checked')].map(box=>box.value);
