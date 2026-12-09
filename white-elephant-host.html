@@ -8,9 +8,9 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob:; connect-src 'self' https://*.supabase.co; base-uri 'none'; object-src 'none'; form-action 'none'">
   <title>White Elephant · Host console</title>
   <link rel="stylesheet" href="white-elephant.css">
-  <link rel="stylesheet" href="white-elephant-host.css?v=photo-preview-1">
+  <link rel="stylesheet" href="white-elephant-host.css?v=photo-crop-1">
   <script src="white-elephant-photos.js" defer></script>
-  <script src="white-elephant-host.js?v=photo-preview-1" defer></script>
+  <script src="white-elephant-host.js?v=photo-crop-1" defer></script>
 <link rel="stylesheet" href="./mascot.css"></head>
 <body>
   <header class="site-header"><a class="brand" href="./"><img class="host-emblem" src="./assets/mascot/emblem.png" alt="" width="36" height="32"> BADILLO FAMILY</a><a class="back-link" id="wishlist-link" href="./">Christmas Wishlist</a></header>
@@ -83,6 +83,19 @@
     <h2 id="photo-heading"></h2>
     <p id="preview-status" role="status"></p>
     <img id="preview-image" alt="" hidden>
+    <label id="crop-choice" hidden>Framing
+      <select id="crop-shape">
+        <option value="0">Full photo</option>
+        <option value="1">Square</option>
+        <option value="0.75">Portrait (3:4)</option>
+        <option value="1.3333333333333333">Landscape (4:3)</option>
+      </select>
+    </label>
+    <div id="crop-editor" hidden>
+      <canvas id="crop-frame" tabindex="0" aria-label="Photo crop" aria-describedby="crop-help"></canvas>
+      <small id="crop-help">Drag the photo or use the arrow keys to reposition it.</small>
+      <label>Zoom <input id="crop-zoom" type="range" min="1" max="4" step="0.05" value="1"></label>
+    </div>
     <form method="dialog">
       <button value="cancel" autofocus>Cancel</button>
       <button id="accept-photo" value="accept" disabled>Use photo</button>

@@ -25,7 +25,10 @@
     const file=input.files[0];
     input.value='';
     if(!file)return;
-    const selection={save};
+    const selection={save,file,centerX:.5,centerY:.5};
+    el('crop-editor').inert=false;el('crop-shape').disabled=false;
+    el('crop-shape').value='0';
+    el('crop-zoom').value='1';
     pendingPhoto=selection;
     preview.returnValue='';
     el('photo-heading').textContent='Photo for '+title;
@@ -41,6 +44,7 @@
       image.onload=()=>{
         if(selection!==pendingPhoto || !preview.open)return;
         image.hidden=false;
+        el('crop-choice').hidden=false;
         el('preview-status').textContent='';
         el('accept-photo').disabled=false;
       };
@@ -59,12 +63,101 @@
     image.onload=null;
     image.hidden=true;
     image.removeAttribute('src');
+    el('crop-choice').hidden=true;
+    el('crop-editor').hidden=true;
+    frame.width=1;
+    drag=null;
     if(selection?.url)URL.revokeObjectURL(selection.url);
     if(accepted && selection?.blob)selection.save(selection.blob);
   }
-  preview.querySelector('form').onsubmit=event=>{
+  const frame=el('crop-frame');
+  let drag=null;
+
+  function cropBounds(width,height){
+    const ratio=Number(el('crop-shape').value);
+    const w=Math.min(width,height*ratio)/Number(el('crop-zoom').value);
+    const h=w/ratio;
+    const x=Math.max(0,Math.min(width-w,pendingPhoto.centerX*width-w/2));
+    const y=Math.max(0,Math.min(height-h,pendingPhoto.centerY*height-h/2));
+    return {x,y,w,h};
+  }
+
+  function drawCrop(){
+    const image=el('preview-image');
+    const cropping=el('crop-shape').value!=='0';
+    image.hidden=cropping;
+    el('crop-editor').hidden=!cropping;
+    if(!cropping)return;
+    const width=image.naturalWidth,height=image.naturalHeight;
+    const {x,y,w,h}=cropBounds(width,height);
+    pendingPhoto.centerX=(x+w/2)/width;
+    pendingPhoto.centerY=(y+h/2)/height;
+    const scale=640/Math.max(w,h);
+    frame.width=Math.max(1,Math.round(w*scale));
+    frame.height=Math.max(1,Math.round(h*scale));
+    frame.getContext('2d').drawImage(image,x,y,w,h,0,0,frame.width,frame.height);
+  }
+
+  function panCrop(dx,dy){
+    const image=el('preview-image');
+    const {w,h}=cropBounds(image.naturalWidth,image.naturalHeight);
+    pendingPhoto.centerX-=dx*w/image.naturalWidth;
+    pendingPhoto.centerY-=dy*h/image.naturalHeight;
+    drawCrop();
+  }
+
+  el('crop-shape').onchange=drawCrop;
+  el('crop-zoom').oninput=drawCrop;
+  frame.onpointerdown=event=>{
+    if(!event.isPrimary || event.button!==0)return;
+    frame.setPointerCapture(event.pointerId);
+    drag={id:event.pointerId,x:event.clientX,y:event.clientY};
+  };
+  frame.onpointermove=event=>{
+    if(drag?.id!==event.pointerId)return;
+    const box=frame.getBoundingClientRect();
+    panCrop((event.clientX-drag.x)/box.width,(event.clientY-drag.y)/box.height);
+    drag.x=event.clientX;drag.y=event.clientY;
+  };
+  frame.onlostpointercapture=()=>{drag=null;};
+  frame.onkeydown=event=>{
+    const step={ArrowLeft:[-.04,0],ArrowRight:[.04,0],ArrowUp:[0,-.04],ArrowDown:[0,.04]}[event.key];
+    if(step){event.preventDefault();panCrop(...step);}
+  };
+
+  preview.querySelector('form').onsubmit=async event=>{
     event.preventDefault();
-    finishPreview(event.submitter?.value==='accept');
+    if(event.submitter?.value!=='accept'){finishPreview(false);return;}
+    if(el('crop-shape').value==='0'){finishPreview(true);return;}
+    const selection=pendingPhoto;
+    if(!selection || el('accept-photo').disabled)return;
+    el('accept-photo').disabled=true;
+    el('crop-editor').inert=true;el('crop-shape').disabled=true;
+    let source;
+    try{
+      source=await createImageBitmap(selection.file);
+      if(selection!==pendingPhoto)return;
+      const {x,y,w,h}=cropBounds(source.width,source.height);
+      const canvas=document.createElement('canvas');
+      const scale=Math.min(1,1024/Math.max(w,h));
+      canvas.width=Math.max(1,Math.round(w*scale));
+      canvas.height=Math.max(1,Math.round(h*scale));
+      canvas.getContext('2d').drawImage(source,x,y,w,h,0,0,canvas.width,canvas.height);
+      const cropped=await giftPhotos.compress(canvas);
+      if(selection!==pendingPhoto)return;
+      selection.blob=cropped;
+      finishPreview(true);
+    }catch{
+      if(selection===pendingPhoto){
+        el('preview-status').textContent='Could not save this crop. Try again or select Full photo.';
+        el('accept-photo').disabled=false;
+      }
+    }finally{
+      source?.close();
+      if(!pendingPhoto || selection===pendingPhoto){
+        el('crop-editor').inert=false;el('crop-shape').disabled=false;
+      }
+    }
   };
   preview.oncancel=event=>{event.preventDefault();finishPreview(false);};
 
